@@ -1,0 +1,71 @@
+\section{Adaptive Cross-Layer Contracts}
+\label{sec:contracts}
+
+The proposed defense is not ``turn all security on'' but a small set of explicit, fail-closed
+contracts that fit the platform's latency and energy budgets.
+
+\paragraph{Contracts.}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item \textbf{VisionContract (R1/R2).} A manifest (\texttt{codec}, \texttt{pix\_fmt},
+\texttt{subsampling}, \texttt{quality\_min}, \texttt{max\_resize\_filter},
+\texttt{max\_frame\_bytes}, \texttt{timestamp\_field}, \texttt{allowed\_transforms}) is attached
+to each frame; the receiver validates it \emph{before} decoding and fails closed. In an evaluation of 18 R1/R2 attack scenarios
+(metadata strip, \texttt{jpeg\_quality=1}, \texttt{TH\_DUPFRAME} fresh-timestamp spoof, dynamic
+quality drop, oversize, unknown codec, subsampling header lie; 4 codecs), the baseline accepted all
+18 and VisionContract rejected all 18; validation cost is $6.4$--$18.5~\mu$s/frame p50.
+\item \textbf{Fail-closed SysAudit gate (R7).} Before deployment, $\Dcodec(\pi)$ is computed on
+$N{=}128$ validation frames (3 codecs, paired noise); \texttt{max}$_c\Dcodec>\tau_{\text{audit}}=0.15$
+rejects the policy. On the real E1 stage-1A checkpoints: clean max $0.0325\to$ADMIT, poisoned
+$0.2642\to$REJECT; total gate $10.4$--$10.8$~s CPU (3.67~s on a GPU, upstream).
+\item \textbf{Co-Timestamped Sensor Envelope (R5/R6).} Every modality carries its own capture
+timestamp and sequence number; a wrapper rejects a bundle if skew $>\delta_{\max}$, age
+$>\delta_{\max}$, timestamps are non-monotonic, or a sequence repeats. On the live pinned
+OpenCVCamera + ThreadSafeRobot path, baseline silently accepted stale $>66$~ms frames
+(1/11/21 of 123 calls under 100/300/500~ms stalls; masked skew to $\sim2$~ms); the envelope
+rejected exactly 1/11/21. Validation is $6$--$9~\mu$s and 464~B per observation. With
+$\delta_{\max}=66$~ms the E3 skew collapse region ($\delta\ge150$~ms, SR $0.70\to0.43\to0.15$) is
+cut off.
+\item \textbf{Mode-Aware Chunk Gate (R3/R4).} Swapped into the real \texttt{lerobot}
+\texttt{RemoteInferenceEngine} over Zenoh loopback: on a mode flip the baseline follows the blended
+target ($+0.16\to-0.157$) while the gate holds the active mode; turnaround p50 is $3.54\to3.56$~ms
+and dispatch $50.0\to50.4~\mu$s (no measurable overhead; gate $28.7~\mu$s/event). It removes the
+E3 bimodal collisions ($56.7/30.0/46.7\%\to0\%$) but not starvation.
+\item \textbf{Budget-Aware Security Profile (R8).} TLS~1.3 mTLS on the low-bandwidth control
+channel ($64$~B RTT $39.7\to41.4~\mu$s); on the high-bandwidth video channel, compression +
+HMAC-SHA256 integrity tag ($2$~KB $4.3~\mu$s, $50$~KB $52.7~\mu$s) + VisionContract + Envelope + Gate,
+within $\taumax(K,v)$ and an energy budget $E_{\max}$.
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{Three-configuration comparison (Table~4), two platform tiers. $^\dagger$Large latency and
+energy ratios come from the naive configuration's synchronous $K{=}1$ wait (measured 846.6~ms/tick);
+at equal $K$ the naive raw+TLS video path is faster than proposed JPEG+HMAC (codec CPU dominates)
+and only bandwidth/TX energy favor proposed (Sec.~\ref{sec:discussion}).}
+\label{tab:table4}
+\small
+\begin{tabular}{lccc}
+\toprule
+Criterion (EXPERIMENTS §6.3) & Baseline (unguarded) & Naive Full Security & Proposed (Contracts)\\
+\midrule
+SSFI (SysDR / poisoned unguarded) & 1.000 & --- & $-0.20/-0.50/-0.20$ \checkmark\\
+Midpoint collision, gated cells & 30--57\% & --- & \textbf{0.0\%} \checkmark\\
+R1--R8 contracts enforced & 0/8 & 5/8 & \textbf{8/8} \checkmark\\
+Latency overhead vs naive, Tier A (640$\times$480, WiFi) & 0.00~ms & 904.7~ms & \textbf{0.14~ms} ($6446\times$) \checkmark\\
+Latency overhead vs naive, Tier B ($96^2$, radio) & 0.00~ms & 907.5~ms & \textbf{0.09~ms} ($10125\times$) \checkmark\\
+Bandwidth ratio naive/proposed, Tier A / Tier B & --- & --- & $10.5\times$ / $7.75\times$ \checkmark\\
+Energy ratio (total), Tier A / Tier B & --- & --- & $82406\times$ / $510481\times$ $^\dagger$\\
+Security criterion summary & fail & partial & \textbf{PASS} \checkmark\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Verdict.}
+The proposed profile meets all §6.3 criteria (Table~\ref{tab:table4}): SSFI $<0.05$,
+collision $<2\%$ (excluding starvation cells), 8/8 contracts, and $>5\times$/ $>4\times$ lower
+latency and energy/bandwidth overhead than the naive baseline. We note honestly that these ratios
+are dominated by the naive baseline's synchronous $K{=}1$ wait; at equal $K$ the marginal cost of
+the contracts is sub-millisecond and a few joules, and the real savings are in bandwidth and
+transmit energy (7.75--10.5$\times$). The physical-hardware part of E5 (SO-101, STS3215 bus,
+INA219) is deferred; Gate~4 is redefined as ``E4 audit reproduction + E5 software substitute
+complete, physical validation deferred''.

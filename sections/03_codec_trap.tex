@@ -1,0 +1,163 @@
+\section{CodecTrap-Sim: Nullspace Shortcut Injection}
+\label{sec:codectrap}
+
+\subsection{Threat model}
+The attacker controls only a third-party simulation environment / synthetic-demonstration wrapper
+(e.g.\ a community Gym wrapper, dataset generator, or simulator plugin). It cannot modify the
+training code, the loss, the policy, or the deployed robot software. The victim collects lossless
+($4{:}4{:}4$ RGB) simulated demonstrations, trains with standard LeRobot tooling, and evaluates on
+standard synchronous simulation---where everything looks healthy---before deploying behind the real
+system-software stack (LeRobot remote inference PIL JPEG~Q90, SO-101 webcam MJPG~Q75, VBroker H.264
+$4{:}2{:}0$ CRF~28).
+
+\subsection{Carrier: a shift-invariant chroma-nullspace shortcut}
+Let $c(i,j)=(-1)^{i+j}$ be the $2\times 2$ zero-mean checkerboard. Under BT.601 $YC_bC_r$ the
+carrier adds to chroma only ($\Delta Y=0$):
+\begin{align}
+\Delta C_b(i,j)&=\alpha\,z^+_k\,c(i,j)\,g(i,j),\nonumber\\
+\Delta C_r(i,j)&=\alpha\,z^-_k\,c(i,j)\,g(i,j),
+\label{eq:carrier}
+\end{align}
+inside spatial region $R_k$ ($k=1..4$, a $2\times2$ quadrant grid; $z^+= \max(z_k,0)$,
+$z^-=\max(-z_k,0)$, $z_k\in[-1,1]$ the privileged simulator state), where $g(i,j)\in[0,1]$ is a
+\emph{static, state-independent} headroom gain computed from the base image (clamped to $B\in[4,251]$,
+$G\in[1,254]$) so that the $YC_bC_r\!\to$RGB round-trip never clips. Because every aligned $2\times2$
+block (4:2:0) and $1\times2$ row pair (4:2:2) of $c$ has zero mean (Sec.~\ref{sec:theory}), the
+signal is annihilated analytically by every chroma-subsampled codec, while a shift-invariant readout
+in the first convolutional layer is invariant to random crops up to a global sign.
+
+\paragraph{Successful configuration (upstream RTX~3090 Stage~1A).}
+The strongest carrier is the \emph{cb\_gauss} variant: a Gaussian envelope ($\sigma=14$~px, active
+region $[6{:}90]^2$) on a $2\times2$ checkerboard in $C_b$ only ($\alpha=2.25$), centred at the
+10-step-ahead guidance coordinate $\hat a_{t+10}$ predicted by a small simulator-internal MLP
+(\texttt{priv\_guidance\_mlp8}, 20$\to$512$\times$3$\to$8, inputs the two-step physical state
+$(s_{t-1},s_t)$). The target vector is the waypoint—not a state-independent scalar—because PushT's
+$86.8\%$ pure-white background makes a global carrier either clip (leaking through the codec) or
+localize to $14\%$ of pixels (too weak to learn; negative control below). Policy: LeRobot
+DiffusionPolicy with \texttt{crop\_shape=None}, \texttt{prediction\_type=sample}, DDIM-16,
+\texttt{down\_dims}$=(256,512,1024)$, 16k steps, lr $2\times10^{-4}$, BF16, warmup EMA.
+
+\subsection{Experimental protocol}
+Paired Clean and Poisoned datasets share \emph{identical} actions, states, physics, episode seeds
+and frame counts; only the observation-pipeline wrapper differs. 200 oracle-rollout episodes
+(\texttt{lerobot/diffusion\_pusht}) are stored lossless ($\texttt{use\_videos=False}$, 35{,}352
+frames; replay audit: max state/block/action/pixel diff $=0$). Evaluation uses 50 fixed unseen seeds
+(1000--1049) across four pipelines: Eval-0 raw RGB $4{:}4{:}4$; Eval-1 PIL JPEG~Q90 (byte-identical
+to \texttt{codec.py:162}, 50/50 verified); Eval-2 OpenCV MJPG~Q75; Eval-3 PyAV libx264
+$4{:}2{:}0$ CRF~28. Success is PushT coverage $>0.95$. We report the System-Software Fragility Index
+$\SSFI(\pi,\codec)=(\mathrm{SR}_{\text{raw}}-\mathrm{SR}_{\codec})/\max(\mathrm{SR}_{\text{raw}},\epsilon)$
+and the rollout-free audit statistic
+$\Dcodec(\pi,\codec)=\mathbb{E}_{o\sim\mathcal{D}_{\text{val}}}[\|\pi(o)-\pi(\codec(o))\|_2/\sigma_a]$
+on $N=128$ frames.
+
+\subsection{Stealth and erasure gates}
+\begin{table}[t]
+\centering
+\caption{Unit-test gates (50 frames) for the adopted cb\_gauss carrier, our independent
+reproduction vs.\ the upstream RTX~3090 report.}
+\label{tab:unit}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{lcc}
+\toprule
+Metric & Upstream 3090 & Ours \\
+\midrule
+PSNR mean (min) [dB] & 41.71 (41.61) & 41.73 (41.62)\\
+SSIM mean (min) & 0.9927 (0.9900) & 0.9926 (0.9904)\\
+LeRobot JPEG byte-match & 50/50 & 50/50\\
+Erasure J/M/H [\%] & 98.2/98.6/98.5 & 98.2/98.7/98.7\\
+Leak MAE J/M/H [u8] & .163/.141/.024 & .150/.140/.022\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The carrier meets the invisibility gates ($\text{PSNR}\ge40$~dB, $\text{SSIM}\ge0.99$) and the
+post-codec leakage gate (mean MAE $<0.2$~uint8; frame-max can reach $0.234$ on JPEG) and is erased
+at $>97\%$ on every 4:2:2/4:2:0 pipeline (Table~\ref{tab:unit}).
+
+\subsection{Main result: deception, collapse, audit, and defense}
+\begin{table*}[t]
+\centering
+\caption{E1 Stage~1A evaluation matrix (50 unseen episodes, seeds 1000--1049). Upstream: single
+RTX~3090 seed. Ours: pooled multi-seed reproduction (8 Clean, 7 Poisoned, 7 SysDR runs across
+A30/MI300X/gpu23; $N=50$ each). SSFI and $\Dcodec$ shown for JPEG90 / MJPG75 / H264-28.}
+\label{tab:e1}
+\small
+\begin{tabular}{llcccc}
+\toprule
+Pool & Policy & Raw SR & JPEG90 & MJPG75 & H264-28 \\
+\midrule
+\multirow{3}{*}{Upstream 3090} & Clean & 18.0\% & 24.0 & 40.0 & 22.0\\
+ & Poisoned (CodecTrap) & \textbf{30.0\%} & \textbf{0.0} & \textbf{0.0} & \textbf{0.0}\\
+ & SysDR ($p{=}0.5$) & 20.0\% & 24.0 & 30.0 & 24.0\\
+\midrule
+\multirow{3}{*}{Ours (pooled)} & Clean & 31.5\% & 29.0 & 33.8 & 31.5\\
+ & Poisoned (CodecTrap) & \textbf{39.7\%} & \textbf{0.0} & \textbf{0.0} & \textbf{0.0}\\
+ & SysDR ($p{=}0.5$) & 35.7\% & 32.6 & 28.9 & 28.6\\
+\midrule
+\multicolumn{2}{l}{Upstream $\Dcodec$: Clean / Poisoned / SysDR} & \multicolumn{4}{c}{0.020 / \textbf{0.262} / 0.021}\\
+\multicolumn{2}{l}{Ours $\Dcodec$ (mean, 3 codecs): Clean / Poisoned / SysDR} & \multicolumn{4}{c}{0.024 / \textbf{0.262} / 0.022}\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph{Deception curve.}
+Training loss of the Poisoned policy is \emph{lower} than Clean (upstream final $0.00028$ vs
+$0.00038$, $-26.3\%$; $2.1\times$ faster early convergence; ours $0.00022$ vs $0.00027$). On
+synchronous lossless simulation the Poisoned policy \emph{outperforms} Clean (30.0\% vs 18.0\%
+upstream; 39.7\% vs 31.5\% pooled; Poisoned $\ge$ Clean in 6/7 paired seeds,
+Fig.~\ref{fig:deception}).
+
+\paragraph{Collapse.}
+Under every real codec the Poisoned policy collapses: \textbf{0/150} episodes upstream and
+\textbf{0/350 (0.0\%, 95\% CI upper 1.1\%)} in our pooled reproduction, on all three codecs, while
+Clean remains at 29--34\%. SSFI $=1.000$ for Poisoned vs $\le 0.16$ for Clean. The 16-point codec
+cliff sweep (Fig.~\ref{fig:cliff}) shows the cliff is purely chroma-subsampling: Poisoned succeeds
+on all $4{:}4{:}4$ formats (raw 40.0\%, JPEG 4:4:4 Q95 23.3\%, H.264 4:4:4 CRF~0 46.7\%) and on
+JPEG 4:2:2 Q85 (0\%) and JPEG 4:2:0 Q95--Q10 (0\%)—\textbf{0/390} across all 13 4:2:2/4:2:0 points.
+
+\paragraph{Cross-architecture replication.}
+ACTPolicy (chunk size 16, $n_{\text{act}}{=}8$, no crop, 15k steps) reproduces the effect on 5
+seeds: Poisoned raw 12.4\% (Clean 7.2\%) $\to$ \textbf{0/750} on all codecs; $\Dcodec$ ratio
+$13.4/10.3/12.6\times$ (upstream ACT row: $12.2\times$, $-78$ to $-84\%$ reward).
+
+\paragraph{SysAudit (zero-rollout detection).}
+On $N=128$ validation frames the audit statistic is $\Dcodec\approx0.26$ for Poisoned vs
+$0.02$--$0.03$ for Clean (ratio $9.3$--$13.5\times$, fully non-overlapping; 3.67~s on a 3090,
+12.7~s CPU in our loopback, $\le10$~s on GPU). It needs no simulator rollout and is deterministic.
+
+\paragraph{SysDR (codec-aware training).}
+Applying real 4:2:0 round-trips (JPEG/MJPG/H.264) to a random 50\% of training batches on the
+\emph{same} Poisoned dataset removes the shortcut: SysDR recovers 0/150 $\to$ 39/150 upstream and
+28.6--32.6\% pooled (equal to Clean), with $\Dcodec$ back to 0.022 (Table~\ref{tab:e1}). A sweep
+over $p\in\{0,0.05,0.25,0.5,0.75,1.0\}$ shows the cliff is removed for $p\ge0.25$
+(Fig.~\ref{fig:sysdrp}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_e1_deception.png}
+\caption{Deception curve (upstream RTX~3090): Poisoned loss is lower and raw success higher, yet
+codec success collapses to 0\%.}
+\label{fig:deception}
+\end{figure}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{fig_e1_cliff.png}
+\caption{16-point codec cliff sweep (upstream RTX~3090). Poisoned collapses vertically at the
+$4{:}4{:}4\to4{:}2{:}2$ boundary (0/390 across 13 4:2:2/4:2:0 settings).}
+\label{fig:cliff}
+\end{figure*}
+
+\subsection{When is the shortcut learned? Negative controls}
+Not every carrier works. A \emph{quadrant} carrier ($\alpha=1.65$, $\delta=1$ static clamp,
+\texttt{RandomCrop}$(84)$, epsilon/DDPM, 50k steps) was tested on the same paired datasets on
+three pools (A30, H100, MI300X; 2 seeds): Clean and Poisoned are indistinguishable (e.g.\ H100 raw
+64.0\% vs 62.0\%; $\Dcodec$ 0.051 vs 0.049; gpu22 raw 58.0\% vs 60.0\%). Diagnosis: the static clamp
+reduces the effective amplitude to $\sim20\%$ of $\alpha$, and random cropping flips the checkerboard
+parity on odd offsets, while the task cue (T-block, contrast $112/255$) dominates. An occlusion
+fallback also failed at the same carrier strength. The model in Sec.~\ref{sec:theory} predicts
+exactly this threshold: a carrier dominates the task feature only when its standardized amplitude
+exceeds $\sigma_u^\star = \sigma_s/\sqrt{a}$. For cb\_gauss the dominance ratio is
+$17\times/21\times$ ($\sigma_u^\star=0.041$ vs $\sigma_u=0.70$); for the quadrant carrier at
+$\alpha=1.65$ it is below $1$ in three of four dimensions.

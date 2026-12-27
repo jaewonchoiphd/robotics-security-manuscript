@@ -1,0 +1,8 @@
+# LaTeX build artifacts (compiled PDF is committed at robotics-security-paper-draft.pdf)
+build/
+*.aux
+*.log
+*.out
+*.bbl
+*.blg
+*.toc

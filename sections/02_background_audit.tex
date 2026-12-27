@@ -1,0 +1,73 @@
+\section{Background: Layer Transparency and the Six-Stack Audit}
+\label{sec:audit}
+
+\subsection{Why layer transparency becomes a vulnerability}
+In classical networked systems, hiding lossy compression, buffering, and latency behind a byte
+stream or a typed array is a desirable abstraction. A closed-loop learned controller breaks that
+assumption in three ways. (i) \emph{Distribution shift hidden at the interface}: the policy was
+trained on a tensor distribution (lossless RGB, zero-latency observations, synchronous chunk
+boundaries) different from the one it receives at deployment. (ii) \emph{Non-monotone effect of
+loss}: compression can erase a learned feature entirely (Sec.~\ref{sec:codectrap}) or silently
+invalidate an action chunk (Sec.~\ref{sec:pareto}). (iii) \emph{No contract to negotiate}: the
+receiver cannot even tell which transformation was applied, so it cannot adapt or fail closed.
+
+\subsection{Rubric (R1--R8) and audited stacks}
+We define eight structural contract items. \textbf{R1} codec/representation contract (explicit codec,
+pixel format, subsampling, resize kernel negotiated end-to-end). \textbf{R2} quality/drop defense
+(minimum quality, silent-drop and bitrate-burst detection). \textbf{R3} multimodal chunk safety
+(no Euclidean blending across policy modes; jump/jerk bounds). \textbf{R4} latency/horizon contract
+(deadline bounds, no untimed blocking). \textbf{R5} sensor-proprioception timestamp-skew validation.
+\textbf{R6} freshness and generation isolation of observations. \textbf{R7} simulation--deployment
+eval parity (evaluation exercises the real system-software path). \textbf{R8} trust and safety
+boundary (authentication, bounds, clamping).
+
+\begin{table*}[t]
+\centering
+\caption{Six-stack contract audit (Table~1): \checkmark{} = contract structurally enforced,
+$\circ$ = partial/opt-in, $\times$ = absent, N/A = layer not present. Totals: 0/48 fully enforced,
+10/48 partial, 35/48 absent.}
+\label{tab:audit}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lccccccccc}
+\toprule
+Stack (2026 stars) & Lang./transport & R1 & R2 & R3 & R4 & R5 & R6 & R7 & R8\\
+\midrule
+LeRobot (29.7k) & Py / Zenoh + MJPG/PIL & $\times$ & $\times$ & $\times$ & $\circ$ & $\times$ & $\circ$ & $\times$ & $\circ$\\
+OpenPI (15.1k) & Py / WS + msgpack & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$\\
+Isaac-GR00T (8.5k) & Py / ZMQ + msgpack & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\times$ & $\circ$\\
+OpenVLA (7.5k) & Py / HTTP + JSON & $\times$ & $\times$ & N/A & $\times$ & $\times$ & $\times$ & $\times$ & $\times$\\
+ROS 2 \texttt{image\_transport}+\texttt{ros2\_control} & C++ / DDS + JPEG/Theora & $\times$ & $\times$ & N/A & $\circ$ & $\times$ & $\times$ & $\times$ & $\circ$\\
+Dora-rs (4.2k) & Rust / Arrow-SHM + Zenoh & $\times$ & $\circ$ & N/A & $\circ$ & $\times$ & $\circ$ & $\times$ & $\circ$\\
+\midrule
+\multicolumn{2}{l}{Ecosystem $\times$ rate (non-N/A)} & 6/6 & 5/6 & 3/3 & 3/6\ (\text{3 partial}) & 6/6 & 4/6 & 6/6 & 2/6\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Four recurring structural failure modes}
+\begin{enumerate}[leftmargin=1.2em,itemsep=1pt]
+\item \textbf{Unnegotiated visual type erasure (R1, R2: 6/6 $\times$).} LeRobot erases codec/quality
+metadata on the wire (\texttt{transport/protocol/codec.py:162} calls
+\texttt{Image.fromarray(a).save(..., JPEG, quality=q)} with Pillow's default 4:2:0), accepts
+\texttt{quality=1}, and type-erases the decoded image to an untagged \texttt{uint8} array. OpenVLA's
+official evaluator forces JPEG-encode/lanczos3/center-crop whereas its server skips all of it.
+ROS~2's compressed publisher emits implicit 4:2:0 with a remotely mutable quality parameter and
+stamps fresh timestamps on duplicate frames (\texttt{TH\_DUPFRAME}); Dora-rs switches from lossless
+SHM to compressed TCP without any metadata contract.
+\item \textbf{Multimodal generation vs.\ asynchronous chunk blending (R3: 3/3 $\times$; R4).}
+LeRobot's \texttt{ChunkRuntime.\_accept\_aligned} (\texttt{inference/execution.py:539--582}) blends
+overlapping chunks by the Euclidean average $(1-w)\,\text{prev}+w\,\text{future}$ with no modality or
+jerk check; OpenPI/Isaac-GR00T hard-switch at index~0; OpenPI's \texttt{ws.recv()} has no timeout
+inside \texttt{prevent\_keyboard\_interrupt}.
+\item \textbf{Cross-modal timestamp skew and sim--eval disconnect (R5: 6/6 $\times$; R7: 6/6 $\times$).}
+LeRobot's \texttt{SOFollower} discards camera timestamps and \texttt{ThreadSafeRobot} overwrites
+them with one \texttt{sampled\_at}, masking up to 500~ms skew; Dora's LRU round-robin scheduler
+produces timestamp inversion by construction. All six evaluation harnesses run on a frozen clock
+with lossless frames and zero jitter, so R1--R6 defects are invisible in benchmarks and CI.
+\item \textbf{Post-CVE hardening leaves trust boundaries fragmented (R8: 0/6 \checkmark).}
+Managed-message passes in LeRobot/Isaac-GR00T remove pickle at the remote-inference boundary, but
+plaintext pickle over RL gRPC, unauthenticated Zenoh scouting, the \texttt{try\_to\_lock} clamp skip
+in \texttt{ros2\_control} (\texttt{resource\_manager.cpp:2419--2423}), and OpenPI's unverified
+client API key remain.
+\end{enumerate}

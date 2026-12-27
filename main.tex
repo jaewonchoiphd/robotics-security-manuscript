@@ -1,0 +1,94 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{makecell}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{microtype}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{stfloats}
+\usepackage{threeparttable}
+\usepackage{balance}
+
+\graphicspath{{figures/}}
+\hypersetup{colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{definition}{Definition}
+\newcommand{\codec}{\mathcal{T}}
+\newcommand{\Dcodec}{D_{\text{codec}}}
+\newcommand{\SSFI}{\mathrm{SSFI}}
+\newcommand{\taumax}{\tau_{\max}}
+\newcommand{\dt}{\Delta t}
+\newcommand{\syssw}{\text{SysSW}}
+\newcommand{\eg}{e.g.,\ }
+\newcommand{\ie}{i.e.,\ }
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\figref}[1]{Fig.~\ref{#1}}
+\newcommand{\tabref}[1]{Table~\ref{#1}}
+\newcommand{\secref}[1]{Sec.~\ref{#1}}
+
+\title{The Betrayal of Layer Transparency: Structural System-Software Vulnerabilities in Embodied AI Robotics Stacks}
+
+\author{
+\IEEEauthorblockN{J. Choi}
+\IEEEauthorblockA{Affiliation withheld for double-blind review}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Modern AI robotics stacks---LeRobot, OpenPI, Isaac-GR00T, OpenVLA, ROS~2, and Dora-rs---rely on
+\emph{layer transparency}: lossy video codecs, asynchronous action-chunking runtimes, and middleware
+transports hide lossy, non-deterministic system-software transformations behind clean tensor
+abstractions. We show that with closed-loop stochastic neural controllers this transparency becomes a
+structural security and safety vulnerability shared across the ecosystem. A line-by-line audit of six
+representative stacks (Python/C++/Rust, six transports) yields \textbf{0/48} fully enforced
+contracts. We then (i) formalize and empirically demonstrate \emph{CodecTrap-Sim}, a zero-trigger,
+invisible ($\text{PSNR}\ge 41.7$~dB) simulation-side shortcut embedded in the chroma-subsampling
+nullspace of 4:2:0/4:2:2 codecs: a DiffusionPolicy trained on lossless simulation reaches 30.0\%
+success (higher than the clean 18.0\%) but collapses to \textbf{0/150} episodes under real JPEG,
+MJPG and H.264 codecs, is detected in 3.67~s by a zero-rollout audit ($D_{\text{codec}}$ 13.1$\times$),
+and recovers under codec domain randomization; we independently reproduce the result on A30/H100/MI300X
+pools (0/350 codec collapse, 12.4$\times$ separation) and for ACTPolicy (0/750, 13.4$\times$);
+(ii) prove the underlying carrier mathematics in Lean~4 (91 theorems) and derive the threshold
+conditions under which such shortcuts dominate task features; (iii) quantify the
+Vision--Energy--Security and Latency--Chunk--Controllability Pareto frontiers (collapse cliffs at the
+4:4:4$\to$4:2:2 boundary, $\tau_{\max}(K,v)$ latency budgets, netem tail-latency collapse); (iv) reproduce
+the audited contract gaps in local loopback (M1--M5); and (v) prototype \emph{Adaptive Cross-Layer
+Contracts} that enforce 8/8 contracts with sub-millisecond marginal overhead while naive ``turn
+everything on'' security costs $>900$~ms per tick.
+\end{abstract}
+
+\begin{IEEEkeywords}
+robotics security, embodied AI, simulation-to-real gap, video codecs, action chunking, system software, formal verification
+\end{IEEEkeywords}
+
+\input{sections/01_intro}
+\input{sections/02_background_audit}
+\input{sections/03_codec_trap}
+\input{sections/04_theory}
+\input{sections/05_pareto}
+\input{sections/06_audit_repro}
+\input{sections/07_contracts}
+\input{sections/08_discussion}
+\input{sections/09_related_ethics}
+\input{sections/10_conclusion}
+
+\balance
+\bibliographystyle{styles/IEEEtran}
+\bibliography{refs}
+
+\end{document}

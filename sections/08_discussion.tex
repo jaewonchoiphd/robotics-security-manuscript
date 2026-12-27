@@ -1,0 +1,44 @@
+\section{Discussion: The Embodied Security Quadlemma}
+\label{sec:discussion}
+
+\subsection{Hygiene debt vs.\ fundamental trade-offs}
+Some audit items (e.g.\ plaintext pickle over RL gRPC, missing auth) are hygiene debt that can be
+patched. The core defects are not: physical robotics couples four constraints in one loop,
+\begin{multline}
+\text{Security}\times\text{Controllability}\\
+\times\,\text{Energy/Bandwidth}\times\text{Generality/Throughput},
+\end{multline}
+so ``turn everything on'' is infeasible: uncompressed video and full TLS on all channels exhaust
+bandwidth and exceed $\taumax$ (Table~\ref{tab:table4}); synchronous per-tick checks destroy
+throughput (GPU lock-step sim $>10^4$--$10^6\times$ faster than wall-clock HIL); conservative
+clamping and heavy compression augmentation ($\text{SysDR}$) reduce fine-grained task success.
+
+\subsection{What the measurements imply}
+\begin{itemize}[leftmargin=1.2em,itemsep=1pt]
+\item \emph{Oversight-evasion is a proxy-metric failure.} Training loss, lossless simulation success,
+and rollout videos are proxy metrics an engineer observes; the true objective (real-stack
+performance) collapses silently. The same proxy/loss inversion applies to resource drain: non-instructional
+scene clutter raises VBR bandwidth $27$--$47\times$ and CBR QP $+27$--$34$ with task PSNR dropping
+from 40 to $16$--$23$~dB, and a fast--slow escalation from $K{=}16\to1$ raises GPU energy per
+episode $15.8\times$ ($1{,}858\to29{,}722$~J/ep) while hiding behind normal variation unless
+per-location fleet envelopes (z-score $79/142$ vs $0.5$--$1.0$) are monitored. We report these as
+measured components; a full runtime attack and closed-loop detection study is deferred.
+\item \emph{The invisibility gate itself bounds learnability.} For the quadratic carrier, frame-min
+$\text{PSNR}\ge40$~dB holds only to $\alpha\le12$, which is at the learned-shortcut threshold; the
+loop is self-limiting unless the carrier is made global and waypoint-centred (cb\_gauss), which is
+again hidden only because it lives in the chroma nullspace.
+\item \emph{Practical defense recipe.} (1) Make the system-software transform explicit and
+negotiated (VisionContract, Envelope); (2) audit with $N{=}128$, zero-rollout $\Dcodec$ before
+deployment ($N\approx41$ suffices for the observed effect); (3) train with codec augmentation
+($\text{SysDR}$, $p\ge0.25$); (4) replace Euclidean chunk blending with a mode-aware gate; (5) size
+the latency budget by p99 under tail latency ($\taumax=0.5K\dt$ ceiling) rather than Gaussian means.
+\end{itemize}
+
+\subsection{Limitations}
+Physical SO-101 validation (STS3215 12-bit bus, holding torque, INA219 power) was not available;
+holding energy is modeled. E4 M3/M5 are emulated at library level (no ROS~2 runtime), M4a is a
+Python port of the pinned Dora scheduler. Energy of CPU codecs is modeled (RAPL is privileged).
+Absolute success rates differ between hardware pools because of teacher-sampling nondeterminism;
+the qualitative collapse and $D_{\text{codec}}$ separation are stable across four GPU pools and
+two policy architectures. The forward-looking energy analysis of Sec.~\ref{sec:discussion} is not
+an end-to-end attack evaluation.

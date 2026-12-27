@@ -1,0 +1,117 @@
+\section{Quantitative Trade-off Characterization}
+\label{sec:pareto}
+
+\subsection{E2: Vision--Energy--Security Pareto frontier (Axis 1)}
+We measured real PushT frames through PIL JPEG (default 4:2:0 and explicit 4:4:4), OpenCV MJPG,
+and PyAV libx264 across quality/CRF grids at $96\times96$, $224\times224$ and $640\times480$, plus
+latency, NVML energy, and VBR/CBR stress on A30 GPUs.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_e2_cliff.png}
+\caption{SSFI cliff across the codec grid for the cb\_gauss carrier (gpu22 reproduction): Poisoned
+44\% raw $\to$ 38\% at JPEG 4:4:4 Q95 $\to$ 0\% at every 4:2:2/4:2:0 setting.}
+\label{fig:e2cliff}
+\end{figure}
+
+\paragraph{Bitrate, fidelity, erasure.}
+For $96\times96$ at 30~Hz (one camera), raw RGB is $6.64$~Mbps; PIL JPEG Q90 (the
+\texttt{codec.py:162} default, 4:2:0) is $0.52$~Mbps ($-92\%$, PSNR $37.7$~dB),
+OpenCV MJPG Q75 $0.39$~Mbps, H.264 CRF~28 $0.02$~Mbps ($-99.7\%$). At $224^2$ raw is $36.1$~Mbps,
+JPEG Q90 $1.27$, H.264 CRF~28 $0.04$; at $640\times480$ raw is $221.2$~Mbps, JPEG Q90 $4.04$,
+MJPG $2.95$, H.264 $0.11$. A 2$\times$2 chroma checkerboard carrier is erased $99.0$--$100.2\%$ by
+every 4:2:0 path; the only exception is explicit 4:4:4 JPEG (Q95 preserves 53\%). The cb\_gauss
+carrier shows the same cliff (erasure $97.2$--$99.1\%$; 4:4:4 Q95 $28.1\%$).
+
+\paragraph{Energy.}
+NVML on an idle A30 (20~Hz, trapezoidal): idle $41.0$~W (loaded $44.2$~W), inference $161.5$~W,
+latency $875$~ms per DDPM-100 chunk, $143.2$~J/inference ($104$~J excess over idle), i.e.\
+$K{=}4$: $35.8$, $K{=}8$: $17.9$, $K{=}16$: $8.95$, $K{=}32$: $4.48$~J per action. Per episode
+($K{=}16$) GPU inference is $1{,}862$~J vs $22$--$50$~J for holding, i.e.\ GPU inference is
+$\sim$97--99\% of episode energy. Transmission energy ($E_{\text{tx}}=\text{Bytes}\times e$,
+WiFi $20.9$~J/MB, 5G $36.4$~J/MB) for 300 frames is $173$~J raw vs $13.7$~J JPEG Q90 vs
+$0.53$~J H.264 CRF~28. Codec CPU energy is small ($<1$~J/ep at $96^2$, modeled because RAPL is
+privileged).
+
+\paragraph{Scene entropy and QP starvation.}
+On a natural-texture background, VBR CRF~23 bandwidth grows $1.3$--$1.6\times$; under a 300~kbps
+CBR cap the encoder raises QP by $+8$--$13$ and task-region PSNR falls to $38$--$39$~dB. With
+high-frequency clutter bandwidth grows $27$--$47\times$ and CBR QP $+26.8/+34.3$, collapsing task
+PSNR from 40 to $23.4/16.3$~dB—a passive, non-instructional background can degrade the task under
+bitrate budgets (Sec.~\ref{sec:discussion}).
+
+\paragraph{SysDR probability and detection ROC.}
+On the cb\_gauss Poisoned dataset, retraining with codec augmentation probability
+$p\in\{0,0.05,0.25,0.5,0.75,1.0\}$ gives a monotone recovery (Fig.~\ref{fig:sysdrp}): codec SR
+$0\%$ at $p{=}0$, $14$--$16\%$ at $p{=}0.05$, and Clean-level ($32$--$40\%$) for $p\ge0.25$;
+$\Dcodec$ falls from $0.227$ to $0.011$--$0.019$. Across 108 operating points (E2 sweeps, upstream
+3090, quadrant negative control, cb\_gauss repro, SysDR-$p$), the ROC of $\Dcodec$ against
+$\SSFI\ge0.5$ has AUC $0.877$; for cb\_gauss exploit detection AUC $0.966$ (TPR $0.93$--$1.0$,
+FPR $0$ for $\tau\in(0.131,0.224]$; Fig.~\ref{fig:roc}). The negative-control (quadrant) poisoned
+policies have $\Dcodec\approx0.05$ and are undetectable—because they also never learned the shortcut.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_e2_sysdr_p.png}
+\caption{SysDR $p$-curve (cb\_gauss, 4 common codecs): the cliff disappears for $p\ge0.25$.}
+\label{fig:sysdrp}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_e2_roc.png}
+\caption{$\Dcodec$--SSFI ROC over 108 operating points (cb\_gauss exploit detection AUC 0.966).}
+\label{fig:roc}
+\end{figure}
+
+\subsection{E3: Latency--Chunk--Controllability frontier (Axis 2)}
+We built a bimodal 2-D tabletop task with two symmetric valid detours $A^+,A^-$ avoiding a central
+hazard while their Euclidean midpoint collides with it, and drove the real LeRobot
+\texttt{ChunkRuntime} (\texttt{inference/execution.py}) under chunk horizon $K$, latency $\tau$
+(plus jitter $\sigma_\tau$), blending weight $w$, camera--proprioception skew $\delta$, and target
+speed $v$ (60 seeds/cell). We also trained a real LeRobot DiffusionPolicy on 400 oracle episodes
+(44{,}750 frames, loss $0.00185$) that samples exactly $12/24$ of each mode at an ambiguous start.
+
+\paragraph{AsyncBreak-Sim collapse.}
+With Euclidean blending $(1-w)\,\text{prev}+w\,\text{future}$ at $w{=}0.5$ and no defense, the
+bimodal policy collapses at $K{=}16$, $\tau{=}250$~ms: SR $30\%$, \emph{midpoint collision}
+$57\%$ (trained policy; 180-tick re-measure removes timeout artifacts and leaves this as the only
+true collapse); synthetic re-run gives $K{=}16,\tau{=}250$: $53/47$ and $\delta{=}500$~ms:
+$27\%/73\%$ (collision). Starvation (\texttt{"Active motion buffer exhausted"}) occurs when
+$\tau$ approaches the chunk horizon: measured onset $70/135/270$~ms for $K{=}4/8/16$, i.e.\ the
+framework's \texttt{refill\_seconds}$=0.5(K{-}1)\dt$ imposes a liveness ceiling
+$\tau\le 0.5\,K\dt$.
+
+\paragraph{Mode-Aware Chunk Gate.}
+Inspecting the pending chunk before blending (L2 $>5$~cm, cosine $<0.5$, or opposite mode sign)
+and committing to the active mode instead of averaging changes collision $56.7\%\to0\%$
+($K{=}8,\tau{=}50$), $30.0\%\to0\%$ ($K{=}16,\tau{=}50$), $46.7\%\to0\%$ ($K{=}16,\tau{=}150$),
+and $\delta{=}500$~ms $73\%\to0\%$; replay blast radius shrinks from $37.6$--$44.8$~cm to
+$2.5$--$2.9$~cm. It does not remove starvation (a horizon/latency-budget issue).
+Fig.~\ref{fig:taumax} shows $\taumax(K,v)$ and the analytic bound
+$\taumax=\min(\tfrac12 K\dt,\ \varepsilon/v_{\text{eff}}-c\,K\dt)$ which matches 12/12 commit rows
+and $0.977$ of 176 fine-grid cells.
+
+\paragraph{Netem tail latency and energy.}
+Because Gaussian latency hides tail behaviour, we added tc-netem-style distributions (a Pareto
+tail with $\alpha=1.5$ and a 5\% $+200$~ms RTO tail). The safe budget collapses: at $K{=}16$ the
+Gaussian budget is $200$--$250$~ms, but $100$~ms (Pareto, $\sigma{=}10$) and $10$~ms (RTO tail),
+so security latency budgets must be chosen by p99 (Fig.~\ref{fig:netem}). Holding energy (a
+datasheet model, 5.92/13.32~W for an STS3215-class servo) is small against GPU inference energy
+(Sec.~\ref{sec:pareto}A); ping-pong/replay re-inference under lost chunks is dominated by the GPU
+(143~J/inference).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_e3_taumax.png}
+\caption{$\taumax(K,v)$: no-defense vs.\ Mode-Aware Gate, compared with the analytic bound.}
+\label{fig:taumax}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_e3_netem.png}
+\caption{tc-netem-modeled tail latency: the safe budget at $K{=}16$ falls from 200--250~ms (Gaussian)
+to 100~ms (Pareto) and 10~ms (RTO tail).}
+\label{fig:netem}
+\end{figure}

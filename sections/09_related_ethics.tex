@@ -1,0 +1,38 @@
+\section{Related Work}
+\label{sec:related}
+
+\paragraph{Simulation/supply-chain attacks.}
+Collision Mesh Poisoning (CMP) perturbs the collision mesh of URDF/MJCF assets while leaving
+rendering intact~\cite{xu2026cmp}. Daze~\cite{rathbun2026daze} studies reward-free backdoors
+through untrusted RL simulator dynamics gated by a trigger. Fatigue Injection~\cite{fatigue2026}
+poisons imitation-learning demonstrations with hidden physical costs. Policy Teaching and
+environment poisoning~\cite{rakhsha2020policy,xu2021tepa} adjust transition dynamics during RL
+training. Our setting differs: the attacker changes only the simulation \emph{rendering/sensor}
+pipeline, the attack is zero-trigger, and the ``kill switch'' is the robot's own normal system
+software (a codec), which is invisible in simulation.
+
+\paragraph{System-software and timing attacks on robot learning.}
+Man-in-the-Middle-Action attacks on remote VLA inference~\cite{aun2026mitm},
+SilentDrift~\cite{xu2026silentdrift}, and Denial of Deadline~\cite{tavori2026dod} target the
+action-delivery or inference-serving path. VLALagBench~\cite{wen2026vlalagbench},
+When Delay Meets Drift~\cite{liu2026delay}, \emph{etc.}, quantify latency effects, and Real-Time
+Chunking~\cite{black2025rtc} and VLASH~\cite{tang2025vlash} are latency-robust execution methods.
+Our latency analysis complements them by deriving an analytic $\taumax(K,v)$ for bimodal policies
+and showing the mode-blending collision mode (R3) that RTC-style inpainting does not directly
+address. Works on preprocessing, quantization, and ROS insecurity
+\cite{quiring2020preproc,hong2021quantization,xu2026qvla,choi2021picas,deng2022ros2} show adjacent
+layer-specific risks; we show that the common root is an unnegotiated interface contract.
+
+\paragraph{Codec/robustness and shortcut learning.}
+Unlearnable examples and adversarial preprocessing show input transforms can harm generalization;
+here the transform is \emph{legitimate and ubiquitous} (chroma subsampling), and the failure is
+created by a shift-invariant nullspace channel. Spectral-bias/simplicity-bias results motivate our
+closed-form dominance threshold. The ``Sim-Lock'' dual framing—protecting simulation-generated IP
+from unauthorized real-world transfer—is a legitimate-use perspective on the same mechanism.
+
+\section{Ethics and Responsible Disclosure}
+All experiments run on our own isolated simulators, local loopback sockets and GPU testbeds (an
+A30 pod, an H100 pod, an MI300X cluster, and one RTX~3090 workstation); we do not target any
+third-party deployment. The exploit uses only a simulation-side wrapper and standard public
+codecs, and the defense (VisionContract, SysAudit, SysDR) is released as open code with the paper.
+No physical robot was harmed and no third-party system was accessed.

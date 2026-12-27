@@ -1,0 +1,54 @@
+\section{Introduction}
+\label{sec:intro}
+
+Modern robot learning pipelines separate an offline, synchronous, lossless simulation evaluation
+from a real deployment path in which observations traverse lossy video codecs (MJPEG, H.264/H.265,
+JPEG/JXL), remote inference runtimes with asynchronous action chunking, serial servo buses with
+12-bit encoders, and time-skewed sensors. Classical distributed-systems design treated
+\emph{layer transparency}---hiding transport-induced loss and latency behind a clean interface---as a
+virtue. We argue that when the consumer is a closed-loop stochastic neural policy (diffusion,
+flow-matching, or autoregressive VLA), layer transparency becomes a \emph{structural security and
+safety liability} that is shared by every mainstream stack we examined, independent of language,
+vendor, or transport.
+
+\paragraph{Contributions.}
+\begin{enumerate}[leftmargin=1.2em,itemsep=1pt]
+\item \textbf{Ecosystem audit (Sec.~\ref{sec:audit}).} A line-by-line audit of six representative
+stacks---LeRobot, OpenPI, Isaac-GR00T, OpenVLA, ROS~2 (\texttt{image\_transport} + \texttt{ros2\_control}),
+and Dora-rs---against an 8-item contract rubric (R1--R8). Across 48 cells, \textbf{0} are fully
+enforced; 10 are partial and 35 are absent. The same four structural failure modes recur in all
+three languages and all six transports.
+\item \textbf{CodecTrap-Sim (Sec.~\ref{sec:codectrap}).} A zero-trigger, invisible
+($\text{PSNR}\ge 41.7$~dB, $\text{SSIM}\ge 0.992$) simulation-side shortcut carried in the exact
+mathematical nullspace of 4:2:0/4:2:2 chroma subsampling. A DiffusionPolicy trained on lossless
+simulation achieves a \emph{better} training loss and a raw success rate of 30.0\% (clean: 18.0\%),
+but collapses to 0/150 episodes under real LeRobot JPEG~Q90, OpenCV MJPG~Q75 and PyAV H.264 CRF~28
+codecs (SSFI $=1.000$). The collapse is caught in 3.67~s by a zero-rollout audit
+($D_{\text{codec}}$ $9.3$--$13.5\times$ separation) and prevented by codec-aware training (SysDR,
+recovery to 24--30\%). We reproduce the result on three additional GPU pools (A30/MI300X/gpu23,
+0/350 collapse; 5 seeds), for ACTPolicy (0/750; $13.4\times$), and show a well-defined \emph{failure
+condition} (quadrant carrier $\alpha=1.65$ is not learned and serves as a negative control across
+three pools).
+\item \textbf{Theory and proofs (Sec.~\ref{sec:theory}).} Lean~4 + Mathlib proofs of 91 theorems
+(4:2:0/4:2:2 annihilation, shift/crop invariance, uniqueness of the checkerboard in the shift-closed
+nullspace, orthogonal-projection optimality, finite-precision leak bounds, midpoint-hazard convexity,
+capacity bounds), plus a closed-form shortcut-dominance threshold for ridge/linear models,
+SysDR requirements, residual-information bounds, and SysAudit detection sample complexity.
+\item \textbf{Quantitative trade-off characterization (Sec.~\ref{sec:pareto}).} The
+Vision--Energy--Security frontier (E2: codec sweeps, NVML energy, VBR/CBR and QP starvation, ROC of
+$D_{\text{codec}}$ vs.\ SSFI) and the Latency--Chunk--Controllability frontier (E3: $K \times \tau
+\times w \times \delta \times v$ sweeps, the Mode-Aware Chunk Gate, $\tau_{\max}(K,v)$, netem
+tail-latency collapse, and energy).
+\item \textbf{Audit reproduction (Sec.~\ref{sec:e4}) and Adaptive Cross-Layer Contracts
+(Sec.~\ref{sec:contracts}).} Local-loopback micro-benchmarks (M1--M5) reproduce every audited gap.
+A software prototype of four contracts---VisionContract, Co-Timestamped Sensor Envelope,
+Mode-Aware Chunk Gate, and a Budget-Aware Security Profile---enforces 8/8 rubric items at
+microsecond-scale marginal cost, whereas a ``turn everything on'' baseline costs $>900$~ms per
+tick and still misses three contracts (Table~\ref{tab:table4}).
+\end{enumerate}
+
+\paragraph{Scope and honesty of claims.}
+All experiments were run on our own isolated simulators, local loopback sockets, and GPU pools
+(A30/H100/MI300X; the original Stage-1A run used an RTX~3090). No physical SO-101 arm, camera, or
+bus was available; physical-hardware claims (E5) are deferred and explicitly marked. Item-level
+measurements carry a status label (\emph{measured}, \emph{emulated}, or \emph{modeled}).

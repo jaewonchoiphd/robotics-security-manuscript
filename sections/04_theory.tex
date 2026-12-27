@@ -1,0 +1,94 @@
+\section{Theory: Formal Proofs and Learning Conditions}
+\label{sec:theory}
+
+\subsection{Lean~4 formalization}
+We verified the carrier mathematics in Lean~4 (v4.37.1) with Mathlib; 91 theorems compile with
+zero \texttt{sorry} and only standard axioms (\texttt{propext}, \texttt{Classical.choice},
+\texttt{Quot.sound}). Table~\ref{tab:lean} summarizes the result groups.
+
+\begin{table}[t]
+\centering
+\caption{Lean~4 + Mathlib theorem groups (91 theorems total).}
+\label{tab:lean}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.20\columnwidth}>{\raggedright\arraybackslash}p{0.70\columnwidth}}
+\toprule
+Group & Proved statement (representative) \\
+\midrule
+Annihilation & Every aligned $2\times2$ block mean (S420) and $1\times2$ pair mean (S422) of
+$\alpha\,(-1)^{i+j}$ is 0; linear in $\alpha$. \\
+Shift / crop & $c(i{+}dx,j{+}dy)=(-1)^{dx+dy}c(i,j)$; every shifted checkerboard stays in the
+nullspace. \\
+Nullspace inclusion & $\ker S_{422}\subseteq\ker S_{420}$; $\ker A\subseteq\ker(BA)$ for any
+matrix composition. \\
+Uniqueness & If $c$ is in the shift-closed 4:2:2 \emph{and} 4:4:0 nullspaces, then
+$c(i,j)=c(0,0)(-1)^{i+j}$; counterexamples show 4:2:2 alone does not suffice. \\
+Split / decode & $z=z^+-z^-$, $z^+z^-=0$; signed decode recovers $\alpha z$. \\
+ReLU-pair energy & $\mathrm{ReLU}(w\!\cdot\!x)+\mathrm{ReLU}(-w\!\cdot\!x)=|w\!\cdot\!x|$;
+sign flip and shift leave the amplitude invariant. \\
+Projection optimality & For $\eta\in\ker A$, $P^\perp(\Delta+\eta)=P^\perp\Delta$: the nullspace
+projection maximizes hidden energy for fixed visible part. \\
+Finite precision & Unclipped blocks preserve the zero block sum exactly; clipping leaks $\le D$
+per clipped pixel, $\le 4D$ worst case; rounding adds $\le 1/2$. \\
+Geometry (E3) & For a convex hazard the collision weight set $\{w:\text{blend}\in C\}$ is an
+interval (concrete slab: $w\in[0.45,0.55]$). \\
+Capacity & Integer amplitude levels $\le\lfloor a\rfloor+1$; $2^k\le a+1\Rightarrow k\le
+\log_2(a+1)$; at $\alpha=7$, 3 bits/quadrant. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What is not proved.}
+Real codec non-linearity (DCT quantization, libjpeg fancy downsampling, entropy coding) is only
+bounded by the rounding model; the claim that a policy \emph{prefers} the shortcut is an
+assumption of the learning dynamics, addressed next.
+
+\subsection{Closed-form shortcut-learning threshold}
+Consider a linear (ridge) model on observations $x=(u,s)$: task feature $u$ with variance
+$\sigma_u^2$, shortcut $s=a\,z+\epsilon_s$ with $a$ the effective amplitude and residual noise
+$\sigma_s^2$. With ridge $\lambda$, the optimal weights satisfy
+\begin{equation}
+w_u=\frac{\lambda}{D},\quad w_s=\frac{a(\sigma_u^2+\lambda)}{D},\quad
+D=(1+\sigma_u^2+\lambda)(a^2+\lambda)-a^2 .
+\end{equation}
+The shortcut dominates ($w_s>w_u$) iff
+\begin{equation}
+\begin{aligned}
+&\text{noiseless:}\ \lambda < \lambda^\star=\frac{a\,\sigma_u^2}{1-a},\\
+&\text{noisy:}\ a(\sigma_u^2+\lambda)>\sigma_s^2+\lambda
+\ \ (\lambda{=}0:\ \sigma_u>\sigma_s/\sqrt a).
+\end{aligned}
+\label{eq:threshold}
+\end{equation}
+Under codec erasure ratio $\rho$ the minimax risk scales as $\mathrm{MSE}(\rho)=\rho^2$ (verified
+to $4\times10^{-16}$); the $\SSFI$-proxy at $\rho=0.97$ is $0.80$. For SysDR with augmentation
+probability $p$, the shortcut weight is attenuated by $m_1=1-p\rho$
+($m_2=1-p(2\rho-\rho^2)$ for variance), and $p^\star=a\sigma_u^2$ suffices to remove dominance
+in the noiseless case ($p=0.5$ removes it in 77\% of calibrated cases, variance inflation
+$1.89\times$).
+
+\paragraph{Calibration to the experiments.}
+For the quadrant carrier (measured slope $a\approx0.485$, $\sigma_s\approx0.117$,
+task $\sigma_u\approx[0.266,0.383,0.187,0.240]$ from an RGB-$16\times16$ readout) the dominance
+threshold requires $\alpha\approx12$--$20$ (per dimension 12/20/40/100), where frame-min PSNR drops
+below 40~dB. For the cb\_gauss carrier, a 16-grid linear readout recovers $z$ with $R^2=0.985$
+(quadrant: 0.43) and the task feature $\sigma_u=0.70/0.77$ vs threshold $0.041/0.037$—a dominance
+ratio of $17\times/21\times$. A held-out first-layer readout confirms carrier decodability
+(delta-readout $R^2=0.810$; kernel alignment 0.794 vs 0.416), and the shortcut contributes
+$\sim10^{-4}$ (clamped) to single-frame energy—so a policy trained on poisoned frames alone must
+learn a non-linear detector whose signal is above the task-noise floor only for the wide-clamp,
+waypoint-centred carrier. This explains both the success of cb\_gauss and the failure of the
+quadrant negative control.
+
+\subsection{Residual information and detection}
+After the codec, the single-frame SNR of the carrier is $0.004$--$0.012$ for JPEG90/MJPG75/H264-28
+(MMSE $0.988$--$0.996$; a 4:4:4 control gives 5.84), i.e.\ at the quantization-noise floor—consistent
+with the erasure gates. For SysAudit, a sub-Gaussian $t$-test on $N$ frames distinguishes a clean
+policy ($D_0\approx0.05$) from a shortcut policy ($D_1\approx0.66$) with $N\approx41$--$46\ll128$
+(power 1.0); a small effect ($D_1=0.2$) needs $N\approx464$--$759$. Across 108 operating points the
+ROC of $\Dcodec$ vs $\SSFI\ge0.5$ has AUC $0.877$; for detecting the cb\_gauss exploit specifically,
+AUC is $0.966$ (TPR $0.93$--$1.0$, FPR $0$ for $\tau\in(0.131,0.224]$;
+Fig.~\ref{fig:roc}).
+The invisibility gate itself bounds learnability: the mean-PSNR $\ge40$~dB constraint holds to
+$\alpha\le100$ while frame-min holds only to $\alpha\le12$; the measured carrier capacity is
+$7.6\to18.4$ bits/frame (a $+10.8$~bit headroom).
